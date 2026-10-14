@@ -2,9 +2,9 @@
 // src/Services/dispatcherService.js — the dispatcher's view of drivers and rides.
 const pool = require('../config/dbConfig');
 const { AppError } = require('../Errors/errors');
-const { fetchTrips, createTrip } = require('./tripService');
+const { fetchTrips, createOrder } = require('./tripService');
 const { getAccessState } = require('./editRequestService');
-const { parseId, requireText, requireBoolean } = require('../Utils/validate');
+const { parseId, requireText, requireBoolean, requireOneOf } = require('../Utils/validate');
 
 const fullName = (r) => `${r.first_name} ${r.last_name}`;
 
@@ -82,6 +82,56 @@ function validateTripInput(body) {
   };
 }
 
-const createNewTrip = ({ orgId, userId, body }) => createTrip({ orgId, userId, input: validateTripInput(body) });
+const DIRECTIONS = ['outbound', 'inbound']; // outbound = CAN -> US, inbound = US -> CAN
 
-module.exports = { listDrivers, getDriverDetail, getResources, createNewTrip };
+/** Body of "New order": shared driver/truck/trailer + 1 or 2 legs, at most one of each direction. */
+function validateOrderInput(body) {
+  const b = body || {};
+  if (!Array.isArray(b.legs) || b.legs.length < 1 || b.legs.length > 2) {
+    throw new AppError('Add an outbound ride, an inbound ride, or both.', 400, 'INVALID_INPUT');
+  }
+  const legs = b.legs.map((l) => {
+    const leg = l && typeof l === 'object' ? l : {};
+    const pickup = new Date(leg.scheduledPickup);
+    if (Number.isNaN(pickup.getTime())) throw new AppError('Pickup date and time is required for every ride.', 400, 'INVALID_INPUT');
+    return {
+      direction: requireOneOf(leg.direction, 'Direction', DIRECTIONS),
+      origin: requireText(leg.origin, 'Origin'),
+      destination: requireText(leg.destination, 'Destination'),
+      scheduledPickup: pickup.toISOString(),
+      crossBorder: requireBoolean(leg.crossBorder, 'Cross-border'),
+    };
+  });
+  if (legs.length === 2 && legs[0].direction === legs[1].direction) {
+    throw new AppError('An order can have one outbound and one inbound ride.', 400, 'INVALID_INPUT');
+  }
+  const out = legs.find((l) => l.direction === 'outbound');
+  const inn = legs.find((l) => l.direction === 'inbound');
+  if (out && inn && new Date(inn.scheduledPickup) <= new Date(out.scheduledPickup)) {
+    throw new AppError('The inbound pickup must be after the outbound pickup.', 400, 'INVALID_INPUT');
+  }
+  return {
+    driverId: parseId(b.driverId, 'driver'),
+    truckId: parseId(b.truckId, 'truck'),
+    trailerId: parseId(b.trailerId, 'trailer'),
+    legs: legs.sort((a, c) => DIRECTIONS.indexOf(a.direction) - DIRECTIONS.indexOf(c.direction)), // outbound first
+  };
+}
+
+const createNewOrder = ({ orgId, userId, body }) => createOrder({ orgId, userId, input: validateOrderInput(body) });
+
+/** The older single-ride form still works: it creates an order with one outbound ride. */
+const createNewTrip = async ({ orgId, userId, body }) => {
+  const t = validateTripInput(body);
+  const trips = await createOrder({
+    orgId,
+    userId,
+    input: {
+      driverId: t.driverId, truckId: t.truckId, trailerId: t.trailerId,
+      legs: [{ direction: 'outbound', origin: t.origin, destination: t.destination, scheduledPickup: t.scheduledPickup, crossBorder: t.crossBorder }],
+    },
+  });
+  return trips[0];
+};
+
+module.exports = { listDrivers, getDriverDetail, getResources, createNewTrip, createNewOrder, validateOrderInput };

@@ -53,7 +53,7 @@ async function signInController(req, res, next) {
     // No orgId needed — username/email is globally unique now.
     const { usernameOrEmail, password } = req.body;
     const existingRefreshToken = req.cookies?.[REFRESH_COOKIE_NAME];
-
+    console.log("trying to login : ",usernameOrEmail)
     const { user, accessToken, refreshToken } = await authService.signIn(
       { usernameOrEmail, password, existingRefreshToken },
       requestMetaFrom(req)

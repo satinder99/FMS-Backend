@@ -6,6 +6,7 @@ const c = require('../Conntrollers/dispatcherController');
 const step = require('../Conntrollers/checkpointController');
 const access = require('../Conntrollers/editRequestController');
 const docs = require('../Conntrollers/documentController');
+const rides = require('../Conntrollers/rideController');
 
 const router = express.Router();
 router.use(requireAuth, loadContext, requireCtxRole('dispatcher'));
@@ -20,7 +21,13 @@ router.post('/drivers/:driverId/pay-rates', c.addPayRateController);
 
 // New-trip form options + trip creation
 router.get('/resources', c.getResourcesController);
-router.post('/trips', c.createTripController);
+router.post('/trips', c.createTripController);          // one outbound ride (older form)
+router.post('/orders', rides.createOrderController);    // { driverId, truckId, trailerId, legs: [{ direction, origin, destination, scheduledPickup, crossBorder }] }
+
+// Active rides board, one ride's detail, and cancelling ONE leg (outbound or inbound) on its own
+router.get('/rides', rides.listRidesController);
+router.get('/rides/:tripId', rides.getRideController);
+router.post('/rides/:tripId/cancel', rides.cancelLegController);   // { reason? }
 
 // Correct a step's start/end time: ONE free edit per step; more only inside an admin-approved window
 router.patch('/trips/:tripId/checkpoints/:key/times', step.dispatcherEditTimesController);

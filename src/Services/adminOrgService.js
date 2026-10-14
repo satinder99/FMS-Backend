@@ -61,6 +61,7 @@ async function getDetail({ orgId, role }) {
   const [users, window, pending] = await Promise.all([
     pool.query(
       `SELECT ua.id, ua.first_name, ua.last_name, ua.email, ua.username, ua.status, lower(r.name) AS role_name,
+              CASE WHEN d.profile_photo_url ~* '^https?://' THEN d.profile_photo_url END AS photo_url,
               CASE lower(r.name)
                 WHEN 'driver' THEN (SELECT COUNT(*) FROM trips t WHERE t.driver_id = d.id)
                 WHEN 'dispatcher' THEN (SELECT COUNT(*) FROM trips t WHERE t.created_by = ua.id AND t.org_id = $1)
@@ -99,6 +100,7 @@ async function getDetail({ orgId, role }) {
     users: users.rows.map((u) => ({
       id: Number(u.id),
       name: `${u.first_name} ${u.last_name}`,
+      photoUrl: u.photo_url || null,
       email: u.email,
       username: u.username,
       status: u.status,

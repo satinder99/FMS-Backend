@@ -9,9 +9,11 @@ const ROLES = ['admin', 'dispatcher', 'driver'];
 
 const USER_SQL = `
   SELECT ua.id, ua.first_name, ua.last_name, ua.email, ua.username, ua.org_id,
-         r.name AS role_name, ua.status, ua.created_at
+         r.name AS role_name, ua.status, ua.created_at,
+         CASE WHEN d.profile_photo_url ~* '^https?://' THEN d.profile_photo_url END AS photo_url
     FROM user_accounts ua
-    LEFT JOIN roles r ON r.id = ua.role_id`;
+    LEFT JOIN roles r ON r.id = ua.role_id
+    LEFT JOIN drivers d ON d.user_id = ua.id`;
 
 const toAdminUser = (row) => ({
   id: Number(row.id),
@@ -23,6 +25,7 @@ const toAdminUser = (row) => ({
   role_name: row.role_name,
   status: row.status,
   created_at: row.created_at.toISOString(),
+  photo_url: row.photo_url || null,
 });
 
 async function listUsers() {

@@ -7,6 +7,7 @@ const authRoutes = require('./Router/authRoutes');
 const adminRoutes = require('./Router/adminRoutes');
 const driverRoutes = require('./Router/driverRoutes');
 const dispatcherRoutes = require('./Router/dispatcherRoutes');
+const presenceRoutes = require('./Router/presenceRoutes');
 const errorHandler = require('./Errors/errorHandles');
 const { AppError } = require('./Errors/errors');
 
@@ -26,6 +27,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/driver', driverRoutes);
 app.use('/api/dispatcher', dispatcherRoutes);
+app.use('/api/presence', presenceRoutes); // online-now row (dispatcher + driver)
 
 // Unknown routes get a JSON error, not Express's default HTML page. The frontend's
 // request() calls res.json(), so an HTML 404 would show up as "Unexpected token <".

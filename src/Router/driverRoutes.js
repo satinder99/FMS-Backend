@@ -5,12 +5,17 @@ const { loadContext, requireCtxRole, loadDriver } = require('../Middlewares/flee
 const { listTripsController, getHoursController } = require('../Conntrollers/driverController');
 const step = require('../Conntrollers/checkpointController');
 const docs = require('../Conntrollers/documentController');
+const rides = require('../Conntrollers/rideController');
 const { singleFileUpload } = require('../Middlewares/uploadMiddleware');
 
 const router = express.Router();
 router.use(requireAuth, loadContext, requireCtxRole('driver'), loadDriver);
 
 router.get('/trips', listTripsController);
+
+// The driver answers a new order first. Steps stay hidden until Accept; Deny cancels it and tells the dispatcher.
+router.post('/orders/:orderId/accept', rides.acceptOrderController);
+router.post('/orders/:orderId/deny', rides.denyOrderController);       // { reason? }
 
 // One step at a time, in order. The driver names the step; the server enforces everything else.
 router.post('/trips/:tripId/checkpoints/:key/start', step.startStepController);

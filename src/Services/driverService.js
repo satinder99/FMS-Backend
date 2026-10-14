@@ -5,7 +5,17 @@ const { fetchTrips } = require('./tripService');
 
 const DAILY_DRIVE_LIMIT_HOURS = 11; // US property-carrying driving limit; make configurable later
 
-const listTrips = ({ orgId, driverId }) => fetchTrips(pool, { orgId, driverId, recentDays: 30 });
+/**
+ * The driver's rides. A ride the driver has not answered yet is cut down to its top details (route, truck, trailer,
+ * ride date, direction): no steps and no documents until Accept. A declined or cancelled ride is not returned at all
+ * (fetchTrips leaves cancelled legs out), so it disappears from the dashboard.
+ */
+const hideStepsUntilAccepted = (trip) => (trip.acceptance === 'pending' ? { ...trip, checkpoints: [], documents: [] } : trip);
+
+async function listTrips({ orgId, driverId }) {
+  const trips = await fetchTrips(pool, { orgId, driverId, recentDays: 30 });
+  return trips.map(hideStepsUntilAccepted);
+}
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 
@@ -58,4 +68,4 @@ async function getHours({ driverId }) {
   return out;
 }
 
-module.exports = { listTrips, getHours };
+module.exports = { listTrips, getHours, hideStepsUntilAccepted };
