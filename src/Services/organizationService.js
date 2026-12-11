@@ -14,6 +14,7 @@ const pool = require('../config/dbConfig');
 const { AppError } = require('../Errors/errors');
 const { withTransaction } = require('../Utils/dbHelpers');
 const { normalizeTemplate, replaceTemplate } = require('./checkpointTemplateService');
+const { ensureInboundAddress } = require('./emailSettingsService');
 
 const ORG_TYPES = ['carrier', 'broker', 'shipper'];
 const PLANS = ['trial', 'starter', 'pro', 'enterprise'];
@@ -318,7 +319,9 @@ async function createOrganization(body) {
         params
       );
       await replaceTemplate(client, rows[0].id, template);
-      return { ...toOrganization(rows[0]), stepCount: template.length };
+      // The address this organization's dispatchers send itineraries to (needs INBOUND_EMAIL_DOMAIN in .env; otherwise add it later from the org's Emails page).
+      const inboundAddress = await ensureInboundAddress(client, { orgId: rows[0].id, slug: values.slug });
+      return { ...toOrganization(rows[0]), stepCount: template.length, inboundAddress };
     });
   } catch (err) {
     const conflict = err.code === '23505' && UNIQUE_CONFLICTS[err.constraint];

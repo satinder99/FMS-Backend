@@ -7,10 +7,13 @@ const DAILY_DRIVE_LIMIT_HOURS = 11; // US property-carrying driving limit; make 
 
 /**
  * The driver's rides. A ride the driver has not answered yet is cut down to its top details (route, truck, trailer,
- * ride date, direction): no steps and no documents until Accept. A declined or cancelled ride is not returned at all
+ * ride date, direction): no steps, documents or itinerary details until Accept. A declined or cancelled ride is not returned at all
  * (fetchTrips leaves cancelled legs out), so it disappears from the dashboard.
  */
-const hideStepsUntilAccepted = (trip) => (trip.acceptance === 'pending' ? { ...trip, checkpoints: [], documents: [] } : trip);
+const hideStepsUntilAccepted = (trip) =>
+  trip.acceptance === 'pending'
+    ? { ...trip, checkpoints: [], documents: [], itinerary: null, probill: null, externalTripNumber: null, deliveryAppointment: null, inboundEmailId: null }
+    : trip;
 
 async function listTrips({ orgId, driverId }) {
   const trips = await fetchTrips(pool, { orgId, driverId, recentDays: 30 });

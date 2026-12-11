@@ -61,7 +61,7 @@ async function uploadForDriver({ tripId, orgId, driverId, userId, docType, file 
          FROM trips t
          LEFT JOIN trip_checkpoints c ON c.trip_id = t.id AND c.key = $4
         WHERE t.id = $1 AND t.org_id = $2 AND t.driver_id = $3 AND t.status <> 'cancelled'
-          AND EXISTS (SELECT 1 FROM trip_orders o WHERE o.id = t.order_id AND o.org_id = t.org_id AND o.response = 'accepted')`,
+          AND t.response = 'accepted'`,
       [tripId, orgId, driverId, type.stepKey, docType]
     )
   ).rows[0];

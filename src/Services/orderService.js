@@ -1,6 +1,6 @@
 // [BACKEND · Express] src/Services/orderService.js
 // Orders and their legs:
-//   driver  -> accept or deny an order (denying cancels every leg and tells the dispatcher)
+//   driver  -> accept or deny what is waiting (each leg has its own answer; denying cancels only the waiting leg(s))
 //   dispatcher -> the "Active rides" board, one ride's detail, cancelling ONE leg (outbound or inbound) on its own
 // orgId always comes from the signed-in user (req.ctx), never from the request body.
 const pool = require('../config/dbConfig');
@@ -20,55 +20,64 @@ function cleanReason(value) {
 }
 
 // ------------------------------------------------------------------ driver: accept / deny
+// The answer belongs to each LEG. A brand-new order has its waiting legs answered together with one tap
+// (no tripId); a return ride that is added or replaced later on an order is answered on its own (tripId).
 
-async function lockOwnOrder(client, { orderId, orgId, driverId }) {
+/** Locks the order and the legs the driver may still answer (waiting, not cancelled). */
+async function lockWaitingLegs(client, { orderId, orgId, driverId, tripId }) {
   const order = (
-    await client.query(
-      `SELECT id, response FROM trip_orders WHERE id = $1 AND org_id = $2 AND driver_id = $3 FOR UPDATE`,
-      [orderId, orgId, driverId]
-    )
+    await client.query(`SELECT id FROM trip_orders WHERE id = $1 AND org_id = $2 AND driver_id = $3 FOR UPDATE`, [orderId, orgId, driverId])
   ).rows[0];
   if (!order) throw new AppError('Ride not found.', 404, 'ORDER_NOT_FOUND');
-  return order;
+
+  const legs = (
+    await client.query(`SELECT id, status, response FROM trips WHERE order_id = $1 AND org_id = $2 ORDER BY id FOR UPDATE`, [orderId, orgId])
+  ).rows;
+  if (tripId != null && !legs.some((l) => Number(l.id) === tripId)) throw new AppError('Ride not found.', 404, 'TRIP_NOT_FOUND');
+
+  const scope = tripId == null ? legs : legs.filter((l) => Number(l.id) === tripId);
+  return {
+    scope,
+    waiting: scope.filter((l) => l.status === 'assigned' && l.response === 'pending'),
+  };
 }
 
-async function hasLiveLeg(client, orderId) {
-  const r = await client.query(`SELECT 1 FROM trips WHERE order_id = $1 AND status IN ('assigned', 'in_progress') LIMIT 1`, [orderId]);
-  return !!r.rows[0];
-}
-
-async function acceptOrder({ orderId, orgId, driverId }) {
+async function acceptOrder({ orderId, orgId, driverId, tripId = null }) {
   return withTransaction(async (client) => {
-    const order = await lockOwnOrder(client, { orderId, orgId, driverId });
-    if (order.response === 'accepted') return { response: 'accepted' }; // tapped twice: same result
-    if (order.response === 'denied') throw new AppError('You already declined this ride.', 409, 'ALREADY_DENIED');
-    if (!(await hasLiveLeg(client, orderId))) throw new AppError('This ride was cancelled by your dispatcher.', 409, 'ORDER_CANCELLED');
-    await client.query(`UPDATE trip_orders SET response = 'accepted', responded_at = now() WHERE id = $1`, [orderId]);
-    return { response: 'accepted' };
+    const { scope, waiting } = await lockWaitingLegs(client, { orderId, orgId, driverId, tripId });
+    if (waiting.length === 0) {
+      if (scope.some((l) => l.response === 'accepted' && l.status !== 'cancelled')) return { response: 'accepted', tripIds: [] }; // tapped twice
+      if (scope.some((l) => l.response === 'denied')) throw new AppError('You already declined this ride.', 409, 'ALREADY_DENIED');
+      throw new AppError('This ride was cancelled by your dispatcher.', 409, 'ORDER_CANCELLED');
+    }
+    const ids = waiting.map((l) => Number(l.id));
+    await client.query(`UPDATE trips SET response = 'accepted', responded_at = now() WHERE id = ANY($1::bigint[])`, [ids]);
+    return { response: 'accepted', tripIds: ids };
   });
 }
 
-async function denyOrder({ orderId, orgId, driverId, userId, reason }) {
+async function denyOrder({ orderId, orgId, driverId, userId, reason, tripId = null }) {
   const why = cleanReason(reason);
   return withTransaction(async (client) => {
-    const order = await lockOwnOrder(client, { orderId, orgId, driverId });
-    if (order.response === 'denied') return { response: 'denied' };
-    if (order.response === 'accepted') {
-      throw new AppError('You already accepted this ride. Ask your dispatcher to cancel it.', 409, 'ALREADY_ACCEPTED');
+    const { scope, waiting } = await lockWaitingLegs(client, { orderId, orgId, driverId, tripId });
+    if (waiting.length === 0) {
+      if (scope.some((l) => l.response === 'denied')) return { response: 'denied', tripIds: [] }; // tapped twice
+      if (scope.some((l) => l.response === 'accepted' && l.status !== 'cancelled')) {
+        throw new AppError('You already accepted this ride. Ask your dispatcher to cancel it.', 409, 'ALREADY_ACCEPTED');
+      }
+      throw new AppError('This ride was cancelled by your dispatcher.', 409, 'ORDER_CANCELLED');
     }
-    await client.query(
-      `UPDATE trip_orders SET response = 'denied', responded_at = now(), deny_reason = $2 WHERE id = $1`,
-      [orderId, why]
-    );
-    // Every leg that has not run is cancelled, so it leaves the driver's dashboard and the dispatcher sees why.
+    // Only the waiting leg(s) are cancelled: an accepted outbound stays when a return ride is declined.
+    const ids = waiting.map((l) => Number(l.id));
     await client.query(
       `UPDATE trips
-          SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancelled_by_role = 'driver',
+          SET response = 'denied', responded_at = now(), deny_reason = $3,
+              status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancelled_by_role = 'driver',
               cancel_reason = COALESCE($3, 'Driver declined the ride')
-        WHERE order_id = $1 AND status = 'assigned'`,
-      [orderId, userId, why]
+        WHERE id = ANY($1::bigint[])`,
+      [ids, userId, why]
     );
-    return { response: 'denied' };
+    return { response: 'denied', tripIds: ids };
   });
 }
 
@@ -106,34 +115,53 @@ const BOARD_ORDERS_SQL = `
    WHERE o.org_id = $1
      AND (
           EXISTS (SELECT 1 FROM trips t WHERE t.order_id = o.id AND t.status IN ('assigned', 'in_progress'))
-       OR (o.response = 'denied' AND o.responded_at > now() - interval '7 days')
+       OR EXISTS (SELECT 1 FROM trips t WHERE t.order_id = o.id AND t.response = 'denied' AND t.responded_at > now() - interval '7 days')
        OR EXISTS (SELECT 1 FROM trips t WHERE t.order_id = o.id AND t.updated_at > now() - interval '2 days')
      )
    ORDER BY o.id DESC
    LIMIT 100`;
 
 /** green dot = moving, amber = waiting to start (or for the driver's answer), grey = nothing live */
-function truckState(legs, response) {
+function truckState(legs) {
   if (legs.some((t) => t.status === 'in_progress')) return 'moving';
-  if (legs.some((t) => t.status === 'assigned')) return response === 'accepted' ? 'waiting' : 'awaiting_driver';
+  const assigned = legs.filter((t) => t.status === 'assigned');
+  if (assigned.some((t) => t.acceptance === 'accepted')) return 'waiting';
+  if (assigned.length) return 'awaiting_driver';
   return 'idle';
+}
+
+/** The leg shown for a direction: the live one, or (when none is live) the most recent one, e.g. a cancelled inbound. */
+function legFor(legs, direction) {
+  const mine = legs.filter((t) => t.direction === direction);
+  return mine.find((t) => t.status !== 'cancelled') || mine.reduce((a, t) => (!a || t.id > a.id ? t : a), null);
+}
+
+/** Order-level answer for the board: derived from the legs shown (denied = every shown leg was declined). */
+function orderResponse(shown) {
+  const live = shown.filter((t) => t.status !== 'cancelled');
+  if (live.length === 0) return shown.length && shown.every((t) => t.acceptance === 'denied') ? 'denied' : 'accepted';
+  return live.some((t) => t.acceptance === 'pending') ? 'pending' : 'accepted';
 }
 
 function toBoardOrder(legs) {
   const first = legs[0];
-  const byDirection = (d) => legs.find((t) => t.direction === d) || null;
+  const outbound = legFor(legs, 'outbound');
+  const inbound = legFor(legs, 'inbound');
+  const shown = [outbound, inbound].filter(Boolean);
+  const denied = shown.filter((t) => t.acceptance === 'denied').sort((a, b) => b.id - a.id)[0];
   return {
     orderId: first.orderId,
     reference: first.orderReference,
-    response: first.acceptance,
-    denyReason: first.denyReason,
-    respondedAt: first.respondedAt,
+    response: orderResponse(shown),
+    denyReason: denied ? denied.denyReason : null,
+    respondedAt: denied ? denied.respondedAt : null,
+    source: first.source,
     driver: { id: first.driverId, name: first.driverName, photoUrl: first.driverPhotoUrl },
     truckNumber: first.truckNumber,
     trailerNumber: first.trailerNumber,
-    truckState: truckState(legs, first.acceptance),
-    outbound: byDirection('outbound'),
-    inbound: byDirection('inbound'),
+    truckState: truckState(legs),
+    outbound: outbound || null,
+    inbound: inbound || null,
   };
 }
 

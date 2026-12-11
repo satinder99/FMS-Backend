@@ -78,9 +78,8 @@ async function run({ tripId, orgId, driverId = null }, actor, plan) {
     return await withTransaction(async (client) => {
       const trip = (
         await client.query(
-          `SELECT t.id, t.org_id, t.driver_id, t.status, t.pay_type, t.pay_rate, t.order_id, t.direction, o.response
+          `SELECT t.id, t.org_id, t.driver_id, t.status, t.pay_type, t.pay_rate, t.order_id, t.direction, t.response
              FROM trips t
-             JOIN trip_orders o ON o.id = t.order_id AND o.org_id = t.org_id
             WHERE t.id = $1 AND t.org_id = $2 AND ($3::bigint IS NULL OR t.driver_id = $3) AND t.status <> 'cancelled'
             FOR UPDATE OF t`,
           [tripId, orgId, driverId]
@@ -95,9 +94,9 @@ async function run({ tripId, orgId, driverId = null }, actor, plan) {
       // Inbound starts only after outbound is finished (or was cancelled).
       if (trip.direction === 'inbound' && trip.status === 'assigned') {
         const outbound = (
-          await client.query(`SELECT status FROM trips WHERE order_id = $1 AND direction = 'outbound'`, [trip.order_id])
+          await client.query(`SELECT status FROM trips WHERE order_id = $1 AND direction = 'outbound' AND status <> 'cancelled'`, [trip.order_id])
         ).rows[0];
-        if (outbound && outbound.status !== 'completed' && outbound.status !== 'cancelled') {
+        if (outbound && outbound.status !== 'completed') {
           throw new AppError('Finish the outbound ride first, then the inbound ride can start.', 409, 'OUTBOUND_FIRST');
         }
       }

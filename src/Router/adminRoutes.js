@@ -11,6 +11,8 @@ const {
 } = require('../Conntrollers/adminController');
 const org = require('../Conntrollers/adminOrgController');
 const requests = require('../Conntrollers/editRequestController');
+const mail = require('../Conntrollers/emailController');
+const orgMail = mail.forAdmin;
 
 const router = express.Router();
 router.use(requireAuth, loadContext, requireCtxRole('admin'));
@@ -25,6 +27,23 @@ router.patch('/users/:userId/access', assignAccessController);
 router.get('/organizations/overview', org.orgOverviewController);
 router.get('/organizations/:orgId', org.orgDetailController);                           // ?role=dispatcher|driver
 router.get('/organizations/:orgId/users/:userId/trips', org.orgUserTripsController);
+
+// Email: an organization's inbox, its receiving address, who may send (dispatcher senders) and which driver each outside email is.
+router.get('/emails/unmatched', mail.unmatchedController);    // sent to an address nobody owns
+router.get('/organizations/:orgId/emails', orgMail.list);
+router.get('/organizations/:orgId/emails/count', orgMail.count);
+router.get('/organizations/:orgId/emails/:emailId', orgMail.get);
+router.get('/organizations/:orgId/emails/:emailId/pdf', orgMail.file('pdf'));
+router.get('/organizations/:orgId/emails/:emailId/original', orgMail.file('original'));
+router.post('/organizations/:orgId/emails/:emailId/retry', orgMail.retry);
+router.post('/organizations/:orgId/emails/:emailId/approve', orgMail.approve);
+router.post('/organizations/:orgId/emails/:emailId/dismiss', orgMail.dismiss);
+router.get('/organizations/:orgId/email-settings', orgMail.settings);
+router.put('/organizations/:orgId/email-settings/address', orgMail.updateAddress);          // { enabled?, regenerate?, address? }
+router.post('/organizations/:orgId/email-settings/senders', orgMail.addSender);             // { email, dispatcherUserId, note? }
+router.delete('/organizations/:orgId/email-settings/senders/:rowId', orgMail.removeSender);
+router.post('/organizations/:orgId/email-settings/driver-emails', orgMail.addDriverEmail);  // { email, driverId }
+router.delete('/organizations/:orgId/email-settings/driver-emails/:rowId', orgMail.removeDriverEmail);
 
 // The steps an organization wants on every trip (chosen at onboarding, editable here). Affects new trips only.
 router.get('/checkpoint-presets', org.checkpointPresetsController);

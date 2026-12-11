@@ -37,9 +37,10 @@ const cancelLegController = handler(async (req, res) => {
   res.json({ trip });
 });
 
-// ---- driver
+// ---- driver. Body { tripId } (optional) answers ONE leg, e.g. a return ride added later; without it every waiting leg is answered.
+const optionalId = (body) => (body && body.tripId != null ? parseId(body.tripId, 'ride id') : null);
 const acceptOrderController = handler(async (req, res) => {
-  res.json(await orders.acceptOrder({ orgId: req.ctx.orgId, driverId: req.driver.id, orderId: parseId(req.params.orderId, 'order id') }));
+  res.json(await orders.acceptOrder({ orgId: req.ctx.orgId, driverId: req.driver.id, orderId: parseId(req.params.orderId, 'order id'), tripId: optionalId(req.body) }));
 });
 
 const denyOrderController = handler(async (req, res) => {
@@ -50,6 +51,7 @@ const denyOrderController = handler(async (req, res) => {
       userId: req.ctx.userId,
       orderId: parseId(req.params.orderId, 'order id'),
       reason: req.body && req.body.reason,
+      tripId: optionalId(req.body),
     })
   );
 });
